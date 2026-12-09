@@ -1,0 +1,27 @@
+# Builds the app and runs unit tests on every pull request, so a change is known to compile before it
+# is merged. Uses the public build flag, so no Gemini key is needed or exposed.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only token: the build runs code from the pull request, so it must not be able to push anything.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests and debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug -PpublicBuild --stacktrace

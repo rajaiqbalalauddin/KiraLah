@@ -112,6 +112,9 @@ data class AppBalance(val packageName: String, val balanceSen: Long)
  */
 data class DaySummary(val day: String, val outSen: Long, val count: Int)
 
+/** Spending on one local day in one category. Only used by the BuatLah bridge (SpendSummaryProvider). */
+data class DayCategoryTotal(val day: String, val category: String, val outSen: Long, val count: Int)
+
 /** Result row of the per-app spending query. */
 data class AppTotal(
     val sourcePackage: String,

@@ -237,6 +237,27 @@ The second saves a rule (`category_rules`, per merchant and direction) so new al
 and hand-typed entries from that merchant get that category. Past entries are not changed. Rules are listed
 under Settings > Categories > Remembered merchants, where you can forget one.
 
+## Link with BuatLah
+
+[BuatLah](https://github.com/rajaiqbalalauddin/BuatLah) is a habit tracker that can tick "money habits" (a
+no-spend day, staying under RM 30 on food) using KiraLah's numbers. The link is one-way and stays on the phone:
+KiraLah answers questions, BuatLah asks them. Nothing goes online.
+
+| Piece | What it is |
+| --- | --- |
+| `content://com.buyless.app.spendsummary/daily?from=2026-12-01&to=2026-12-07` | Money out per day and category: `day`, `category`, `out_sen`, `count`. `to` is inclusive, at most 400 days |
+| `.../limits` | Each limit in its current window: `period`, `category`, `limit_sen`, `spent_sen`, `period_start`, `period_end` |
+| `.../categories` | Category keys and names, built-in and custom (no Transfer or Income) |
+| `.../meta` | `api_version`, `week_start`, `month_start_day`, `zone` |
+| Broadcast `com.buyless.app.action.SPEND_CHANGED` | Sent to BuatLah only, about 1.5 s after payments or limits change. Carries no amounts |
+
+What BuatLah never sees: merchant names, notification text, balances, split bills, friends. Transfers between your
+own apps are not counted, same as everywhere else in KiraLah.
+
+Access is locked by the `com.buyless.app.permission.READ_SPEND_SUMMARY` permission at `signature` level. Only apps
+signed with the same key as KiraLah can read it. Since KiraLah releases are signed with the debug key on your PC,
+**build BuatLah on the same PC** or the link shows as locked. The contract strings live in `bridge/BridgeContract.kt`.
+
 ## Performance choices
 
 | Where | What | Why |
@@ -274,12 +295,18 @@ app/src/main/java/com/buyless/app/
   parser/                  NotificationParser
   service/                 PaymentListenerService
   limits/                  spending limit rules (LimitMath), alerts and notifications
+  bridge/                  read-only spending totals and change broadcast for BuatLah
   split/                   ReceiptParser, SplitMath (pure Kotlin, unit tested), ReceiptScanner (ML Kit)
   ui/                      theme, shared components, one package per screen, navigation
   util/                    Money and date formatting, known Malaysian apps, system settings shortcuts
 ```
 
 ## Versions
+
+**1.2.0**
+
+- Link with BuatLah: a read-only, signature-locked provider of daily spending totals and limits, plus a
+  private "spending changed" broadcast. See [Link with BuatLah](#link-with-buatlah).
 
 **1.0.0** (27 Sep 2026)
 
