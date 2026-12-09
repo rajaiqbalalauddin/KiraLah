@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
@@ -50,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.buyless.app.BuildConfig
+import com.buyless.app.recap.GeminiRecapWriter
 import com.buyless.app.recap.RecapData
 import com.buyless.app.ui.components.appViewModel
 import com.buyless.app.ui.categories.LocalCategoryCatalog
@@ -81,9 +85,17 @@ import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
 
 /** One screen of the story. Each has its own colours, like a Wrapped card. */
-private data class Slide(val key: String, val bg: Color, val fg: Color, val content: @Composable (RecapData, Color) -> Unit)
+private data class Slide(
+    val key: String,
+    val bg: Color,
+    val fg: Color,
+    /** How long the slide stays up. Text-heavy slides get longer so they can actually be read. */
+    val ms: Int = SLIDE_MS,
+    val content: @Composable (RecapData, Color) -> Unit,
+)
 
 private const val SLIDE_MS = 5_500
+private const val AI_SLIDE_MS = 12_000
 
 /**
  * Full-screen story player. Tap the right side to go on, the left side to go back, hold anywhere to
@@ -91,8 +103,11 @@ private const val SLIDE_MS = 5_500
  */
 @Composable
 fun RecapStoryScreen(onClose: () -> Unit) {
-    val vm = appViewModel { c, handle -> RecapStoryViewModel(c.transactions, handle) }
+    val vm = appViewModel { c, handle ->
+        RecapStoryViewModel(c.transactions, c.categories, GeminiRecapWriter(c.application, BuildConfig.GEMINI_API_KEY), handle)
+    }
     val data by vm.data.collectAsStateWithLifecycle()
+    val aiState = vm.ai.collectAsStateWithLifecycle()
     BackHandler(onBack = onClose)
 
     val recap = data
@@ -102,9 +117,20 @@ fun RecapStoryScreen(onClose: () -> Unit) {
         }
         return
     }
-    val slides = remember(recap) { buildSlides(recap) }
+    // The Gemini slide is in the deck while its answer is loading or ready, and drops out if it fails.
+    val aiOn = aiState.value !is AiNoteState.Off
+    val slides = remember(recap, aiOn) { buildSlides(recap, if (aiOn) aiState else null) }
 
     var index by rememberSaveable { mutableIntStateOf(0) }
+    // When the deck changes under the player (the Gemini slide dropping out), stay on the same slide
+    // by key instead of by position, so nobody is thrown forward or back.
+    var keys by remember { mutableStateOf(slides.map { it.key }) }
+    val newKeys = slides.map { it.key }
+    if (newKeys != keys) {
+        val at = newKeys.indexOf(keys.getOrNull(index))
+        index = if (at >= 0) at else index.coerceAtMost(slides.lastIndex)
+        keys = newKeys
+    }
     var paused by remember { mutableStateOf(false) }
     var shownIndex by remember { mutableIntStateOf(-1) }
     val progress = remember { Animatable(0f) }
@@ -116,7 +142,7 @@ fun RecapStoryScreen(onClose: () -> Unit) {
             shownIndex = index
         }
         if (paused) return@LaunchedEffect
-        val remaining = ((1f - progress.value) * SLIDE_MS).toInt().coerceAtLeast(1)
+        val remaining = ((1f - progress.value) * slides[index.coerceIn(0, slides.lastIndex)].ms).toInt().coerceAtLeast(1)
         progress.animateTo(1f, tween(remaining, easing = LinearEasing))
         if (index < slides.lastIndex) index += 1
     }
@@ -179,7 +205,7 @@ fun RecapStoryScreen(onClose: () -> Unit) {
     }
 }
 
-private fun buildSlides(d: RecapData): List<Slide> = buildList {
+private fun buildSlides(d: RecapData, ai: State<AiNoteState>?): List<Slide> = buildList {
     add(Slide("intro", BColors.Violet, Color.White) { r, fg -> IntroSlide(r, fg) })
     add(Slide("total", BColors.Night, Color.White) { r, fg -> TotalSlide(r, fg) })
     d.changePercent?.let { change ->
@@ -191,6 +217,7 @@ private fun buildSlides(d: RecapData): List<Slide> = buildList {
     if (d.biggest != null) add(Slide("biggest", Color(0xFF2563EB), Color.White) { r, fg -> BiggestSlide(r, fg) })
     if (d.busiestDay != null) add(Slide("rhythm", Color(0xFF0FA3A3), Color.White) { r, fg -> RhythmSlide(r, fg) })
     if (d.apps.isNotEmpty()) add(Slide("apps", Color(0xFFE0457B), Color.White) { r, fg -> AppsSlide(r, fg) })
+    if (ai != null) add(Slide("ai", Color(0xFF1E1B4B), Color.White, ms = AI_SLIDE_MS) { r, fg -> AiSlide(r, ai.value, fg) })
     add(Slide("personality", BColors.Violet, Color.White) { r, fg -> PersonalitySlide(r, fg) })
     add(Slide("summary", BColors.Night, Color.White) { r, fg -> SummarySlide(r, fg) })
 }
@@ -324,6 +351,49 @@ private fun AppsSlide(d: RecapData, fg: Color) {
                     Text(Money.format(sen), color = fg, fontSize = 15.sp)
                 }
                 GrowBar(sen.toFloat() / max, fg, delayMs = 200 + i * 150)
+            }
+        }
+    }
+}
+
+/**
+ * "Gemini's take": a short written read of the period. While the answer is on its way the slide
+ * shows a soft pulsing placeholder; it only appears at all when a key is set (see AiNoteState).
+ */
+@Composable
+private fun AiSlide(d: RecapData, state: AiNoteState, fg: Color) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Kicker("Gemini's take", fg)
+        }
+        Spacer(Modifier.height(8.dp))
+        when (state) {
+            is AiNoteState.Ready -> {
+                PopIn { Big(state.note.headline, fg, 40.sp, maxLines = 3) }
+                Spacer(Modifier.height(18.dp))
+                Body(state.note.body, fg)
+                if (state.note.tip.isNotEmpty()) {
+                    Spacer(Modifier.height(22.dp))
+                    Text(
+                        state.note.tip,
+                        color = fg,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(fg.copy(alpha = 0.12f)).padding(14.dp),
+                    )
+                }
+            }
+            else -> {
+                val t = rememberInfiniteTransition(label = "ai")
+                val pulse by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
+                Big("Reading your ${if (d.isYear) "year" else "month"}...", fg, 36.sp)
+                Spacer(Modifier.height(20.dp))
+                listOf(1f, 0.85f, 0.6f).forEach { w ->
+                    Box(Modifier.fillMaxWidth(w).padding(vertical = 5.dp).height(14.dp).clip(CircleShape).background(fg.copy(alpha = pulse)))
+                }
             }
         }
     }
