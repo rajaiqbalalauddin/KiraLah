@@ -181,7 +181,8 @@ internal fun SplitSummary(vm: SplitViewModel) {
             key(id) {
                 PersonFormDialog(
                     title = "${person.name}'s WhatsApp",
-                    message = "Saved with ${person.name}, so next time it goes straight to their chat.",
+                    message = if (person.placeholder) "Used for this bill only. Give ${person.name} a real name on the board to keep it for next time."
+                    else "Saved with ${person.name}, so next time it goes straight to their chat.",
                     initialName = person.name,
                     initialPhone = "",
                     confirm = "Save and send",

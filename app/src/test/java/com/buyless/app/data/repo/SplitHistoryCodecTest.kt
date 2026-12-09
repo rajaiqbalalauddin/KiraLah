@@ -25,6 +25,22 @@ class SplitHistoryCodecTest {
         assertEquals(original, SplitHistoryRepository.decode(SplitHistoryRepository.encode(original)))
     }
 
+    @Test fun keepsStandInFlag() {
+        val original = SplitSnapshot(
+            merchant = null,
+            people = listOf(SplitSnapshot.SnapPerson(0, "Me", 0), SplitSnapshot.SnapPerson(3, "Person 2", 1, placeholder = true)),
+            items = emptyList(),
+            serviceText = "", taxText = "", roundingText = "", discountText = "",
+            receiptTotalSen = null, paid = emptySet(), sent = emptySet(),
+        )
+        assertEquals(original, SplitHistoryRepository.decode(SplitHistoryRepository.encode(original)))
+    }
+
+    @Test fun oldBillsHaveNoStandIns() {
+        val s = SplitHistoryRepository.decode("""{"people":[{"id":4,"name":"Person 2","color":1,"friendId":null,"phone":null}],"items":[]}""")
+        assertEquals(false, s.people.single().placeholder)
+    }
+
     @Test fun missingOptionalFields() {
         val s = SplitHistoryRepository.decode("""{"people":[],"items":[],"merchant":null,"receiptTotal":null}""")
         assertEquals(null, s.merchant)

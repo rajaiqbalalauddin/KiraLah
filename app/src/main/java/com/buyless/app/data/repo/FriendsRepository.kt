@@ -78,6 +78,7 @@ class FriendsRepository(private val dao: FriendDao, private val bills: SplitBill
             val snapshot = runCatching { SplitHistoryRepository.decode(json) }.getOrNull() ?: continue
             for (p in snapshot.people) {
                 if (p.id == 0L) continue // "Me"
+                if (p.placeholder) continue // unnamed "Person 2" from the counter is nobody's friend
                 val key = FriendSearch.key(p.name)
                 if (key.isEmpty()) continue
                 seen[key] = (seen[key] ?: 0) + 1
