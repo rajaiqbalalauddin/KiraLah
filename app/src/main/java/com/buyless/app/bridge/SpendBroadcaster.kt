@@ -6,9 +6,9 @@ import androidx.room.InvalidationTracker
 import com.buyless.app.data.db.BuylessDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -24,20 +24,27 @@ import kotlinx.coroutines.launch
  */
 class SpendBroadcaster(private val context: Context, private val database: BuylessDatabase, private val scope: CoroutineScope) {
 
-    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // A conflated channel keeps one pending change even before the collector is running, so nothing
+    // raised during startup is lost. Several changes in a row collapse into one.
+    private val changes = Channel<Unit>(Channel.CONFLATED)
 
-    private val observer = object : InvalidationTracker.Observer(arrayOf("transactions", "spending_limits")) {
+    private val observer = object : InvalidationTracker.Observer(arrayOf("transactions", "spending_limits", "custom_categories")) {
         override fun onInvalidated(tables: Set<String>) {
-            changes.tryEmit(Unit)
+            notifyChanged()
         }
     }
 
     @OptIn(FlowPreview::class)
     fun start() {
-        database.invalidationTracker.addObserver(observer)
         scope.launch {
-            changes.debounce(DEBOUNCE_MS).collect { send() }
+            changes.receiveAsFlow().debounce(DEBOUNCE_MS).collect { send() }
         }
+        database.invalidationTracker.addObserver(observer)
+    }
+
+    /** Also called when a setting that is not in the database changes, like the month start day. */
+    fun notifyChanged() {
+        changes.trySend(Unit)
     }
 
     private fun send() {

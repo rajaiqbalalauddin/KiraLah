@@ -3,9 +3,13 @@ package com.buyless.app.bridge
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.UriMatcher
+import android.content.pm.PackageManager
+import android.os.Binder
+import android.os.Process
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import com.buyless.app.AppContainer
 import com.buyless.app.BuylessApp
 import com.buyless.app.data.model.CategoryKeys
 import com.buyless.app.limits.LimitChecker
@@ -14,8 +18,10 @@ import com.buyless.app.util.Dates
 import com.buyless.app.util.MonthStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Read-only window into KiraLah's spending for BuatLah. Think of it as a small local API: BuatLah asks
@@ -41,39 +47,57 @@ class SpendSummaryProvider : ContentProvider() {
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         val match = matcher.match(uri)
         require(match != UriMatcher.NO_MATCH) { "Unknown path: $uri" }
+        checkCaller()
         val app = context!!.applicationContext as BuylessApp
         check(app.awaitReady()) { "KiraLah is still starting" }
         val container = app.container
         val zone = Dates.zone
         // Binder threads may block, and every call is a single small aggregate, so runBlocking is fine here.
+        // The timeout turns a stalled database into an error for BuatLah instead of a hung call.
         return runBlocking {
-            when (match) {
-                DAILY -> {
-                    val range = BridgeQueries.parseRange(
-                        uri.getQueryParameter(BridgeContract.PARAM_FROM),
-                        uri.getQueryParameter(BridgeContract.PARAM_TO),
-                        LocalDate.now(zone),
-                        zone,
-                    ) ?: throw IllegalArgumentException("Bad from/to range, use yyyy-MM-dd and at most ${BridgeContract.MAX_DAYS} days")
-                    cursor(BridgeContract.DAILY_COLUMNS, container.database.transactionDao().spendByDayAndCategory(range.from, range.to)
-                        .map { arrayOf(it.day, it.category, it.outSen, it.count) })
-                }
-                LIMITS -> {
-                    val now = System.currentTimeMillis()
-                    val startDay = MonthStart.value
-                    val rows = container.limits.spendRows(LimitPeriods.earliestStart(now, zone, startDay))
-                    val statuses = LimitChecker.statuses(container.limits.all(), rows, now, zone, startDay)
-                    cursor(BridgeContract.LIMIT_COLUMNS, BridgeQueries.limitRows(statuses, zone))
-                }
-                CATEGORIES -> {
-                    val custom = container.database.customCategoryDao().observeAll().first().map { CategoryKeys.custom(it.id) to it.name }
-                    cursor(BridgeContract.CATEGORY_COLUMNS, BridgeQueries.categoryRows(custom))
-                }
-                else -> cursor(
-                    BridgeContract.META_COLUMNS,
-                    listOf(arrayOf(BridgeContract.API_VERSION, DayOfWeek.MONDAY.name, MonthStart.value, zone.id)),
-                )
+            withTimeout(QUERY_TIMEOUT_MS) { answer(match, uri, container, zone) }
+        }
+    }
+
+    private suspend fun answer(match: Int, uri: Uri, container: AppContainer, zone: ZoneId): Cursor =
+        when (match) {
+            DAILY -> {
+                val range = BridgeQueries.parseRange(
+                    uri.getQueryParameter(BridgeContract.PARAM_FROM),
+                    uri.getQueryParameter(BridgeContract.PARAM_TO),
+                    LocalDate.now(zone),
+                    zone,
+                ) ?: throw IllegalArgumentException("Bad from/to range, use yyyy-MM-dd and at most ${BridgeContract.MAX_DAYS} days")
+                cursor(BridgeContract.DAILY_COLUMNS, container.database.transactionDao().spendByDayAndCategory(range.from, range.to)
+                    .map { arrayOf(it.day, it.category, it.outSen, it.count) })
             }
+            LIMITS -> {
+                val now = System.currentTimeMillis()
+                val startDay = MonthStart.value
+                val rows = container.limits.spendRows(LimitPeriods.earliestStart(now, zone, startDay))
+                val statuses = LimitChecker.statuses(container.limits.all(), rows, now, zone, startDay)
+                cursor(BridgeContract.LIMIT_COLUMNS, BridgeQueries.limitRows(statuses, zone))
+            }
+            CATEGORIES -> {
+                val custom = container.database.customCategoryDao().observeAll().first().map { CategoryKeys.custom(it.id) to it.name }
+                cursor(BridgeContract.CATEGORY_COLUMNS, BridgeQueries.categoryRows(custom))
+            }
+            else -> cursor(
+                BridgeContract.META_COLUMNS,
+                listOf(arrayOf(BridgeContract.API_VERSION, DayOfWeek.MONDAY.name, MonthStart.value, zone.id)),
+            )
+        }
+
+    /**
+     * Second lock behind the manifest permission: the calling app itself must be signed with KiraLah's
+     * key. Guards against an app that defined the permission name first with a weaker level.
+     */
+    private fun checkCaller() {
+        val uid = Binder.getCallingUid()
+        if (uid == Process.myUid()) return
+        val pm = context!!.packageManager
+        if (pm.checkSignatures(uid, Process.myUid()) != PackageManager.SIGNATURE_MATCH) {
+            throw SecurityException("Caller is not signed with KiraLah's key")
         }
     }
 
@@ -96,5 +120,6 @@ class SpendSummaryProvider : ContentProvider() {
         const val LIMITS = 2
         const val CATEGORIES = 3
         const val META = 4
+        const val QUERY_TIMEOUT_MS = 5_000L
     }
 }

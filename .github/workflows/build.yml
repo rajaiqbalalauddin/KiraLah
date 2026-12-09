@@ -7,11 +7,17 @@ on:
   push:
     branches: [main]
 
+# Read-only token: the build runs code from the pull request, so it must not be able to push anything.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -2,6 +2,8 @@ package com.buyless.app.bridge
 
 import com.buyless.app.data.model.Category
 import com.buyless.app.limits.LimitStatus
+import com.buyless.app.data.model.ALL_CATEGORIES
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -20,7 +22,15 @@ object BridgeQueries {
      * so a bare query answers "what did I spend today". Returns null for anything malformed, reversed
      * or longer than MAX_DAYS, which the provider reports as an error instead of guessing.
      */
-    fun parseRange(fromParam: String?, toParam: String?, today: LocalDate, zone: ZoneId): DayRange? {
+    fun parseRange(fromParam: String?, toParam: String?, today: LocalDate, zone: ZoneId): DayRange? = try {
+        rangeOrNull(fromParam, toParam, today, zone)
+    } catch (_: DateTimeException) {
+        null // dates near the ends of the calendar overflow; treat them like any other bad range
+    } catch (_: ArithmeticException) {
+        null
+    }
+
+    private fun rangeOrNull(fromParam: String?, toParam: String?, today: LocalDate, zone: ZoneId): DayRange? {
         val fromDay = parseDay(fromParam) ?: if (fromParam == null) today else return null
         val toDay = parseDay(toParam) ?: if (toParam == null) fromDay else return null
         if (toDay.isBefore(fromDay)) return null
@@ -49,14 +59,16 @@ object BridgeQueries {
     }
 
     /**
-     * Category keys and display names, built-ins first. TRANSFER and INCOME are left out because the
-     * bridge only reports money spent, and transfers between your own apps are never counted.
+     * Category keys and display names: the all-spending key first (limits use it), then built-ins, then
+     * custom ones. TRANSFER and INCOME are left out because the bridge only reports money spent, and
+     * transfers between your own apps are never counted.
      */
     fun categoryRows(custom: List<Pair<String, String>>): List<Array<Any>> {
+        val all = listOf(arrayOf<Any>(ALL_CATEGORIES, "All spending"))
         val builtIns = Category.entries
             .filter { it != Category.TRANSFER && it != Category.INCOME }
             .map { arrayOf<Any>(it.name, it.name.lowercase().replaceFirstChar { c -> c.uppercase() }) }
-        return builtIns + custom.map { (key, label) -> arrayOf<Any>(key, label) }
+        return all + builtIns + custom.map { (key, label) -> arrayOf<Any>(key, label) }
     }
 
     private fun dayOf(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()

@@ -83,6 +83,8 @@ class AppContainer(val application: Application) {
                 val now = MonthPeriods.current(Dates.zone, it)
                 lastCurrentMonth = now
                 selectedMonth.value = now
+                // Monthly limit windows moved, so BuatLah should re-read them.
+                spendBroadcaster.notifyChanged()
             }
         }
     }

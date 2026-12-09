@@ -46,6 +46,8 @@ class BridgeQueriesTest {
         assertNull(BridgeQueries.parseRange("2026-12-09", "2026-12-01", today, zone))
         assertNull(BridgeQueries.parseRange("2025-01-01", "2026-12-31", today, zone))
         assertNotNull(BridgeQueries.parseRange("2026-01-01", "2026-12-31", today, zone))
+        // Valid ISO dates at the edge of the calendar must fail cleanly, not throw.
+        assertNull(BridgeQueries.parseRange("+999999999-12-31", null, today, zone))
     }
 
     @Test
@@ -65,6 +67,7 @@ class BridgeQueriesTest {
     @Test
     fun categoriesSkipTransferAndIncome() {
         val keys = BridgeQueries.categoryRows(listOf("custom:3" to "Kucing")).map { it[0] }
+        assertEquals(ALL_CATEGORIES, keys.first())
         assertTrue("FOOD" in keys)
         assertTrue("custom:3" in keys)
         assertTrue("TRANSFER" !in keys)
