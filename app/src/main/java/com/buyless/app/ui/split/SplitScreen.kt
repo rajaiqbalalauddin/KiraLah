@@ -428,6 +428,9 @@ private fun ItemsStep(vm: SplitViewModel) {
                 )
             }
             vm.scanNotice?.let { notice -> item(key = "notice") { WarningCard(notice) } }
+            item(key = "people") {
+                PeopleCounter(count = vm.partySize, onMinus = vm::decreasePeople, onPlus = vm::increasePeople)
+            }
             items(vm.editItems, key = { it.id }) { item ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material3.Icon
@@ -60,6 +61,9 @@ import androidx.compose.ui.Alignment
 import com.buyless.app.share.PhoneNumbers
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -136,6 +140,23 @@ internal fun SplitBoard(vm: SplitViewModel) {
                     Text(
                         "Hold a block and drag it to a person. Or tap a block, then tap people.",
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            // Stand-ins from the people counter: nudge the user to name them while sorting items.
+            AnimatedVisibility(visible = vm.unnamedCount > 0) {
+                Row(
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BColors.AmberSoft).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = BColors.AmberInk, modifier = Modifier.size(18.dp))
+                    Text(
+                        if (vm.unnamedCount == 1) "Tap the dashed bubble below to give that person a name."
+                        else "Tap a dashed bubble below to name each person. ${vm.unnamedCount} to go.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BColors.AmberInk,
                     )
                 }
             }
@@ -225,8 +246,13 @@ internal fun SplitBoard(vm: SplitViewModel) {
         if (person != null) {
             key(id) {
                 PersonFormDialog(
-                    title = if (id == SplitViewModel.ME_ID) "Your name" else "Edit ${person.name}",
-                    initialName = person.name,
+                    title = when {
+                        id == SplitViewModel.ME_ID -> "Your name"
+                        person.placeholder -> "Who is ${person.name}?"
+                        else -> "Edit ${person.name}"
+                    },
+                    // A stand-in starts blank so the user can type the real name straight away.
+                    initialName = if (person.placeholder) "" else person.name,
                     initialPhone = PhoneNumbers.pretty(person.phone) ?: "",
                     confirm = "Save",
                     showPhone = id != SplitViewModel.ME_ID,
@@ -347,8 +373,10 @@ private fun PeopleTray(
                     checked = selected != null && person.id in selected.owners,
                     onClick = { if (selected != null) vm.toggleOwner(person.id) else onEdit(person.id) },
                     label = person.name,
-                    amount = Money.format(shares[person.id]?.totalSen ?: 0L),
-                ) { size -> Avatar(person, size) }
+                    amount = if (person.placeholder && selected == null) "Tap to name" else Money.format(shares[person.id]?.totalSen ?: 0L),
+                ) { size ->
+                    Avatar(person, size, modifier = if (person.placeholder) Modifier.dashedRing(BColors.Violet) else Modifier)
+                }
             }
             item(key = "everyone") {
                 DropTarget(
@@ -449,6 +477,20 @@ private fun DropTarget(
         Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Text(amount, style = MaterialTheme.typography.labelMedium, color = BColors.Muted, maxLines = 1)
     }
+}
+
+/**
+ * Dashed outline drawn around an avatar. Marks a stand-in from the people counter, so "not named
+ * yet" reads at a glance without extra text inside a small bubble.
+ */
+private fun Modifier.dashedRing(color: Color): Modifier = drawWithContent {
+    drawContent()
+    val stroke = 2.dp.toPx()
+    drawCircle(
+        color = color,
+        radius = size.minDimension / 2f - stroke / 2f,
+        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+    )
 }
 
 @Composable

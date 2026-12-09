@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.buyless.app.split.ParsedReceipt
+import com.buyless.app.split.PartySize
 import com.buyless.app.split.ReceiptScanner
 import com.buyless.app.split.ScanStage
 import com.buyless.app.split.Share
@@ -54,9 +55,18 @@ enum class SplitStep { SCAN, ITEMS, BOARD, SUMMARY }
 /**
  * Someone at the table. colorIndex picks their avatar colour, so each person is easy to spot.
  * friendId links them to their saved friend (null for "Me"); phone is digits with country code.
+ * placeholder marks a stand-in like "Person 3" made by the people counter: it is not saved as a
+ * friend, and the board asks for a real name.
  */
 @Immutable
-data class Person(val id: Long, val name: String, val colorIndex: Int, val friendId: Long? = null, val phone: String? = null)
+data class Person(
+    val id: Long,
+    val name: String,
+    val colorIndex: Int,
+    val friendId: Long? = null,
+    val phone: String? = null,
+    val placeholder: Boolean = false,
+)
 
 /** A pay card ready to hand to WhatsApp. personId is null for the group summary. */
 data class ShareEvent(val personId: Long?, val request: ShareRequest)
@@ -282,7 +292,53 @@ class SplitViewModel(
         taxIncluded = r.taxIncluded
         receiptTotalSen = r.totalSen
         merchant = r.merchant
+        // Start the people counter right after the scan, so the board opens with the table already set.
+        setPartySize(PartySize.initial(people.size))
         step = SplitStep.ITEMS
+    }
+
+    // ---------- People counter ----------
+
+    /** How many are splitting, including "Me". The counter reads this straight from the people list. */
+    val partySize: Int get() = people.size
+
+    /** How many stand-ins still need a real name, for the hint on the board. */
+    val unnamedCount: Int get() = people.count { it.placeholder }
+
+    fun increasePeople() = setPartySize(partySize + 1)
+
+    fun decreasePeople() = setPartySize(partySize - 1)
+
+    /**
+     * Grows or shrinks the table to [count]. Growing adds stand-ins ("Person 2", "Person 3") that are
+     * named later on the board. Shrinking removes stand-ins first, newest first, so a friend picked on
+     * purpose is never dropped by a quick tap on minus. Only when no stand-ins are left does it remove
+     * the last real person. "Me" always stays. Removed people hand their items back to the table.
+     */
+    fun setPartySize(count: Int) {
+        val target = PartySize.clamp(count)
+        var next = people
+        while (next.size < target) {
+            next = next + Person(
+                id = newId(),
+                name = PartySize.placeholderName(next.map { it.name }),
+                colorIndex = freeColor(next),
+                placeholder = true,
+            )
+        }
+        while (next.size > target) {
+            val victim = next.lastOrNull { it.placeholder } ?: next.last { it.id != ME_ID }
+            next = next - victim
+        }
+        val kept = next.map { it.id }.toSet()
+        people = next
+        items = items.map { item -> if (item.owners.all { it in kept }) item else item.copy(owners = item.owners.filter { it in kept }) }
+    }
+
+    /** First avatar colour nobody at the table has, so stand-ins are easy to tell apart. */
+    private fun freeColor(current: List<Person>): Int {
+        val used = current.map { it.colorIndex % PERSON_COLORS }.toSet()
+        return (0 until PERSON_COLORS).firstOrNull { it !in used } ?: (current.size % PERSON_COLORS)
     }
 
     // ---------- Step 2: check items ----------
@@ -336,9 +392,12 @@ class SplitViewModel(
         val clean = name.trim().ifEmpty { return }
         val key = FriendSearch.key(clean)
         if (people.any { FriendSearch.key(it.name) == key }) return
-        val id = newId()
-        val color = people.size % PERSON_COLORS
-        people = people + Person(id, clean, color, phone = PhoneNumbers.normalize(phone))
+        // Fill an unnamed seat from the counter first, so the head count the user set stays right.
+        val seat = people.firstOrNull { it.placeholder }
+        val id = seat?.id ?: newId()
+        val color = seat?.colorIndex ?: (people.size % PERSON_COLORS)
+        val person = Person(id, clean, color, phone = PhoneNumbers.normalize(phone))
+        people = if (seat != null) people.map { if (it.id == id) person else it } else people + person
         viewModelScope.launch {
             val friend = friends.ensure(clean, phone, color)
             people = people.map {
@@ -352,7 +411,20 @@ class SplitViewModel(
         val onBoard = people.mapNotNull { it.friendId }.toSet()
         val names = people.map { FriendSearch.key(it.name) }.toSet()
         val fresh = picked.filter { it.id !in onBoard && it.nameKey !in names }
-        people = people + fresh.map { Person(newId(), it.name, it.colorIndex, it.id, it.phone) }
+        // Friends take the unnamed seats from the counter in order (keeping each seat's id, so any items
+        // already dragged onto "Person 2" stay with whoever replaces them). Extra friends are added on.
+        val seats = people.filter { it.placeholder }.map { it.id }.iterator()
+        val extra = mutableListOf<Person>()
+        val filled = HashMap<Long, Person>()
+        for (f in fresh) {
+            if (seats.hasNext()) {
+                val seatId = seats.next()
+                filled[seatId] = Person(seatId, f.name, f.colorIndex, f.id, f.phone)
+            } else {
+                extra += Person(newId(), f.name, f.colorIndex, f.id, f.phone)
+            }
+        }
+        people = people.map { filled[it.id] ?: it } + extra
     }
 
     /** Adds a phone contact: saved as a friend (with their number) and put on the bill. */
@@ -371,8 +443,10 @@ class SplitViewModel(
         val clean = name.trim().ifEmpty { return }
         val person = people.firstOrNull { it.id == id } ?: return
         val phone = PhoneNumbers.normalize(phoneText)
-        people = people.map { if (it.id == id) it.copy(name = clean, phone = phone) else it }
-        if (id == ME_ID) return
+        // Saving a stand-in without changing its name keeps it a stand-in: "Person 3" is not a friend.
+        val stillPlaceholder = person.placeholder && PartySize.isPlaceholderName(clean)
+        people = people.map { if (it.id == id) it.copy(name = clean, phone = phone, placeholder = stillPlaceholder) else it }
+        if (id == ME_ID || stillPlaceholder) return
         viewModelScope.launch {
             val fid = person.friendId
             if (fid != null && friends.edit(fid, clean, phone)) return@launch
@@ -388,7 +462,8 @@ class SplitViewModel(
         val phone = PhoneNumbers.normalize(phoneText) ?: return
         val person = people.firstOrNull { it.id == personId } ?: return
         people = people.map { if (it.id == personId) it.copy(phone = phone) else it }
-        viewModelScope.launch {
+        // A stand-in like "Person 3" keeps its number for this bill only, until it gets a real name.
+        if (!person.placeholder) viewModelScope.launch {
             val fid = person.friendId ?: friends.ensure(person.name, phone, person.colorIndex).id
             friends.setPhone(fid, phone)
             people = people.map { if (it.id == personId) it.copy(friendId = fid) else it }
@@ -541,7 +616,11 @@ class SplitViewModel(
             scanPhoto = null
             scanNotice = null
             merchant = s.merchant
-            people = s.people.map { Person(it.id, it.name, it.colorIndex, it.friendId, it.phone) }.ifEmpty { listOf(Person(ME_ID, "Me", 0)) }
+            // Stand-ins are not stored as a flag: an unlinked "Person N" is one, so it still asks for a name.
+            people = s.people.map {
+                val stub = it.id != ME_ID && it.friendId == null && PartySize.isPlaceholderName(it.name)
+                Person(it.id, it.name, it.colorIndex, it.friendId, it.phone, stub)
+            }.ifEmpty { listOf(Person(ME_ID, "Me", 0)) }
             items = s.items.map { BoardItem(it.id, it.name, it.priceSen, it.owners, it.note) }
             editItems = s.items.map { EditableItem(it.id, it.name, Money.toInput(it.priceSen), it.note) }
             serviceText = s.serviceText
