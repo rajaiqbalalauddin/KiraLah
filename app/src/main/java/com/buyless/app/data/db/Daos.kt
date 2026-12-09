@@ -70,6 +70,18 @@ interface TransactionDao {
     fun observeDays(): Flow<List<DaySummary>>
 
     /**
+     * Money out per local day and category, for the BuatLah bridge. Own-account transfers are left out,
+     * the same rule as every other total, so BuatLah and KiraLah never disagree on what was spent.
+     */
+    @Query(
+        "SELECT strftime('%Y-%m-%d', timestamp / 1000, 'unixepoch', 'localtime') AS day, category, " +
+            "COALESCE(SUM(amountSen), 0) AS outSen, COUNT(*) AS count FROM transactions " +
+            "WHERE direction = 'OUT' AND isInternal = 0 AND timestamp >= :from AND timestamp < :to " +
+            "GROUP BY day, category ORDER BY day, category",
+    )
+    suspend fun spendByDayAndCategory(from: Long, to: Long): List<DayCategoryTotal>
+
+    /**
      * Finds the other half of a transfer between the user's own apps: same amount, opposite
      * direction, a different app, close in time. Closest in time wins.
      */

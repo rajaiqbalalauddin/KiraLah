@@ -2,6 +2,7 @@ package com.buyless.app
 
 import android.app.Application
 import android.content.Context
+import com.buyless.app.bridge.SpendBroadcaster
 import com.buyless.app.data.db.BuylessDatabase
 import com.buyless.app.data.repo.AppsRepository
 import com.buyless.app.data.repo.CategoryRepository
@@ -25,6 +26,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Manual dependency injection. One shared instance of each repository for the whole process, created
@@ -51,6 +54,8 @@ class AppContainer(val application: Application) {
     val payCards: PayCardFiles by lazy { PayCardFiles(appContext) }
     val qrs: QrRepository by lazy { QrRepository(appContext, database.paymentQrDao()) }
     val receiptScanner: ReceiptScanner by lazy { ReceiptScanner(appContext, BuildConfig.GEMINI_API_KEY) }
+    /** Tells BuatLah when spending changes. Started once in BuylessApp.onCreate. */
+    val spendBroadcaster: SpendBroadcaster by lazy { SpendBroadcaster(appContext, database, appScope) }
 
     // The month start day must be known before anything works out "this month", including the line below.
     init {
@@ -100,9 +105,20 @@ class BuylessApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    /**
+     * Opens once [container] exists. Content providers are created before onCreate runs, so the BuatLah
+     * bridge waits on this instead of touching a container that is not there yet.
+     */
+    private val ready = CountDownLatch(1)
+
+    /** True once the container is ready, false if it took longer than [timeoutMs]. */
+    fun awaitReady(timeoutMs: Long = 5_000): Boolean = ready.await(timeoutMs, TimeUnit.MILLISECONDS)
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        ready.countDown()
+        container.spendBroadcaster.start()
         // Off the main thread so it never delays the first frame.
         container.appScope.launch {
             container.transactions.housekeeping()

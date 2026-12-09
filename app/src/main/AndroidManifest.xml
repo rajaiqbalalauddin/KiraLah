@@ -11,12 +11,23 @@
     <!-- Android 13+ needs this to show spending limit alerts. Asked for when the first limit is saved. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Lets BuatLah (Raja's habit app) read spending totals. Signature level: only apps signed with
+         the same key can be granted it. BuatLah declares the same permission too, so install order
+         does not matter. KiraLah requests it itself so it may send the change broadcast. -->
+    <permission
+        android:name="com.buyless.app.permission.READ_SPEND_SUMMARY"
+        android:label="Read KiraLah spending totals"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.buyless.app.permission.READ_SPEND_SUMMARY" />
+
     <!-- Android 11+ hides other apps by default. Asking only for launcher apps is enough to find
          banking and e-wallet apps, without the broad QUERY_ALL_PACKAGES permission. -->
     <queries>
         <!-- Lets Split check whether WhatsApp or WhatsApp Business is installed before opening it. -->
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <!-- BuatLah receives the "spending changed" broadcast. -->
+        <package android:name="com.buatlah.app" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -53,6 +64,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Read-only spending totals for BuatLah. Exported, but locked by the signature permission. -->
+        <provider
+            android:name=".bridge.SpendSummaryProvider"
+            android:authorities="com.buyless.app.spendsummary"
+            android:exported="true"
+            android:readPermission="com.buyless.app.permission.READ_SPEND_SUMMARY"
+            android:writePermission="com.buyless.app.permission.READ_SPEND_SUMMARY" />
 
         <!-- The heart of the app: Android delivers every posted notification to this service
              once the user grants Notification access. -->
