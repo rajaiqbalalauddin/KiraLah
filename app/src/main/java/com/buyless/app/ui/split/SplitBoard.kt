@@ -145,7 +145,8 @@ internal fun SplitBoard(vm: SplitViewModel) {
             }
 
             // Stand-ins from the people counter: nudge the user to name them while sorting items.
-            AnimatedVisibility(visible = vm.unnamedCount > 0) {
+            // Hidden while an item is selected, because then a bubble tap assigns the item instead.
+            AnimatedVisibility(visible = vm.unnamedCount > 0 && vm.selectedItemId == null) {
                 Row(
                     Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BColors.AmberSoft).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,

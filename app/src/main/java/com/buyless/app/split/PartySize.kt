@@ -13,20 +13,11 @@ object PartySize {
     /** Enough for a big makan table; more than this is almost certainly a mis-tap. */
     const val MAX = 20
 
-    /** A split nearly always has at least one other person, so start there. */
+    /** A split nearly always has at least one other person, so a fresh bill starts there. */
     const val DEFAULT = 2
 
     // "Person 2", "person 12" and so on. Matches what placeholderName() produces.
     private val PLACEHOLDER = Regex("""^person\s+(\d+)$""", RegexOption.IGNORE_CASE)
-
-    /** Clamps a count from the buttons into the allowed range. */
-    fun clamp(count: Int): Int = count.coerceIn(MIN, MAX)
-
-    /**
-     * Starting count after a scan. People carried over from the last bill are kept (the same friends
-     * often eat together again), but a bill with only "Me" starts at DEFAULT.
-     */
-    fun initial(current: Int): Int = clamp(maxOf(current, DEFAULT))
 
     /** True for a name the counter made up, so the board can ask the user to rename it. */
     fun isPlaceholderName(name: String): Boolean = PLACEHOLDER.matches(name.trim())

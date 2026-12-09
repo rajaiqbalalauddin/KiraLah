@@ -85,7 +85,8 @@ internal fun PeopleSheet(vm: SplitViewModel, onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf<FriendEntity?>(null) }
 
     val onBoardIds = vm.people.mapNotNull { it.friendId }.toSet()
-    val onBoardNames = vm.people.map { FriendSearch.key(it.name) }.toSet()
+    // Stand-ins are left out, so a saved friend really called "Person 2" can still fill a seat.
+    val onBoardNames = vm.people.filterNot { it.placeholder }.map { FriendSearch.key(it.name) }.toSet()
     fun isOnBoard(f: FriendEntity) = f.id in onBoardIds || f.nameKey in onBoardNames
 
     val matching = friends.filter { FriendSearch.matches(it.name, it.phone, query) }

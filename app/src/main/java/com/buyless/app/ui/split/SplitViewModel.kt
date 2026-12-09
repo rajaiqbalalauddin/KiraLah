@@ -293,7 +293,8 @@ class SplitViewModel(
         receiptTotalSen = r.totalSen
         merchant = r.merchant
         // Start the people counter right after the scan, so the board opens with the table already set.
-        setPartySize(PartySize.initial(people.size))
+        // Only ever grows here: people carried over from the last bill are never dropped.
+        if (people.size < PartySize.DEFAULT) setPartySize(PartySize.DEFAULT)
         step = SplitStep.ITEMS
     }
 
@@ -305,7 +306,10 @@ class SplitViewModel(
     /** How many stand-ins still need a real name, for the hint on the board. */
     val unnamedCount: Int get() = people.count { it.placeholder }
 
-    fun increasePeople() = setPartySize(partySize + 1)
+    /** Plus stops at MAX. Friends added from the drawer may still go past it; the counter just stops growing. */
+    fun increasePeople() {
+        if (partySize < PartySize.MAX) setPartySize(partySize + 1)
+    }
 
     fun decreasePeople() = setPartySize(partySize - 1)
 
@@ -316,7 +320,9 @@ class SplitViewModel(
      * the last real person. "Me" always stays. Removed people hand their items back to the table.
      */
     fun setPartySize(count: Int) {
-        val target = PartySize.clamp(count)
+        // Only the lower bound is enforced here: a table that grew past MAX through the drawer must
+        // shrink one tap at a time, never jump down and drop real people.
+        val target = count.coerceAtLeast(PartySize.MIN)
         var next = people
         while (next.size < target) {
             next = next + Person(
@@ -391,7 +397,7 @@ class SplitViewModel(
     fun addPerson(name: String, phone: String? = null) {
         val clean = name.trim().ifEmpty { return }
         val key = FriendSearch.key(clean)
-        if (people.any { FriendSearch.key(it.name) == key }) return
+        if (people.any { !it.placeholder && FriendSearch.key(it.name) == key }) return
         // Fill an unnamed seat from the counter first, so the head count the user set stays right.
         val seat = people.firstOrNull { it.placeholder }
         val id = seat?.id ?: newId()
@@ -409,7 +415,7 @@ class SplitViewModel(
     /** Adds friends picked in the drawer. Anyone already on this bill is skipped. */
     fun addFriends(picked: List<FriendEntity>) {
         val onBoard = people.mapNotNull { it.friendId }.toSet()
-        val names = people.map { FriendSearch.key(it.name) }.toSet()
+        val names = people.filterNot { it.placeholder }.map { FriendSearch.key(it.name) }.toSet()
         val fresh = picked.filter { it.id !in onBoard && it.nameKey !in names }
         // Friends take the unnamed seats from the counter in order (keeping each seat's id, so any items
         // already dragged onto "Person 2" stay with whoever replaces them). Extra friends are added on.
@@ -569,7 +575,7 @@ class SplitViewModel(
     private fun persist() {
         val snapshot = SplitSnapshot(
             merchant = merchant,
-            people = people.map { SplitSnapshot.SnapPerson(it.id, it.name, it.colorIndex, it.friendId, it.phone) },
+            people = people.map { SplitSnapshot.SnapPerson(it.id, it.name, it.colorIndex, it.friendId, it.phone, it.placeholder) },
             items = items.map { SplitSnapshot.SnapItem(it.id, it.name, it.priceSen, it.owners, it.note) },
             serviceText = serviceText,
             taxText = taxText,
@@ -616,11 +622,7 @@ class SplitViewModel(
             scanPhoto = null
             scanNotice = null
             merchant = s.merchant
-            // Stand-ins are not stored as a flag: an unlinked "Person N" is one, so it still asks for a name.
-            people = s.people.map {
-                val stub = it.id != ME_ID && it.friendId == null && PartySize.isPlaceholderName(it.name)
-                Person(it.id, it.name, it.colorIndex, it.friendId, it.phone, stub)
-            }.ifEmpty { listOf(Person(ME_ID, "Me", 0)) }
+            people = s.people.map { Person(it.id, it.name, it.colorIndex, it.friendId, it.phone, it.placeholder) }.ifEmpty { listOf(Person(ME_ID, "Me", 0)) }
             items = s.items.map { BoardItem(it.id, it.name, it.priceSen, it.owners, it.note) }
             editItems = s.items.map { EditableItem(it.id, it.name, Money.toInput(it.priceSen), it.note) }
             serviceText = s.serviceText

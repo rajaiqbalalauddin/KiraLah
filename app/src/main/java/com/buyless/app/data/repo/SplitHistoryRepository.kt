@@ -37,8 +37,19 @@ data class SplitSnapshot(
     /** People whose WhatsApp message was opened, so the Sent tag survives reopening the bill. */
     val sent: Set<Long> = emptySet(),
 ) {
-    /** friendId and phone are null for bills saved before friends existed. */
-    data class SnapPerson(val id: Long, val name: String, val colorIndex: Int, val friendId: Long? = null, val phone: String? = null)
+    /**
+     * friendId and phone are null for bills saved before friends existed. placeholder marks an unnamed
+     * stand-in from the people counter; it is stored, not guessed from the name, so a real friend who
+     * happens to be called "Person 2" is never mistaken for one.
+     */
+    data class SnapPerson(
+        val id: Long,
+        val name: String,
+        val colorIndex: Int,
+        val friendId: Long? = null,
+        val phone: String? = null,
+        val placeholder: Boolean = false,
+    )
     data class SnapItem(val id: Long, val name: String, val priceSen: Long, val owners: List<Long>, val note: String?)
 }
 
@@ -124,7 +135,8 @@ class SplitHistoryRepository(private val context: Context, private val dao: Spli
                 s.people.forEach {
                     put(
                         JSONObject().put("id", it.id).put("name", it.name).put("color", it.colorIndex)
-                            .put("friendId", it.friendId ?: JSONObject.NULL).put("phone", it.phone ?: JSONObject.NULL),
+                            .put("friendId", it.friendId ?: JSONObject.NULL).put("phone", it.phone ?: JSONObject.NULL)
+                            .put("stub", it.placeholder),
                     )
                 }
             })
@@ -163,6 +175,7 @@ class SplitHistoryRepository(private val context: Context, private val dao: Spli
                         colorIndex = p.optInt("color"),
                         friendId = if (p.isNull("friendId")) null else p.optLong("friendId"),
                         phone = if (p.isNull("phone")) null else p.optString("phone"),
+                        placeholder = p.optBoolean("stub", false), // absent in bills saved before the counter
                     )
                 },
                 items = (0 until items.length()).map { i ->
