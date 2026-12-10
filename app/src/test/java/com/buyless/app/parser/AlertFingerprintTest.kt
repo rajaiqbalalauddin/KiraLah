@@ -27,4 +27,19 @@ class AlertFingerprintTest {
     @Test fun differentAppDoesNotMatch() {
         assertNotEquals(AlertFingerprint.of(tng, "Payment RM5 successful"), AlertFingerprint.of("com.maybank2u.life", "Payment RM5 successful"))
     }
+
+    @Test fun differentMonthAndAmPmMatch() {
+        assertEquals(
+            AlertFingerprint.of(tng, "Paid RM12.00 to Netflix on Mon, 09 Dec 2026 10:15 AM"),
+            AlertFingerprint.of(tng, "Paid RM15.90 to Netflix on Fri, 5 Jan 2027 3:00 PM"),
+        )
+        assertEquals(
+            AlertFingerprint.of(tng, "Bayaran RM5 pada 12 Ogos 2026"),
+            AlertFingerprint.of(tng, "Bayaran RM8 pada 3 Dis 2026"),
+        )
+    }
+
+    @Test fun wordsThatLookLikeMonthsStayWhenAlone() {
+        assertNotEquals(AlertFingerprint.of(tng, "Paid RM5 to Mac Store"), AlertFingerprint.of(tng, "Paid RM5 to Apple Store"))
+    }
 }
