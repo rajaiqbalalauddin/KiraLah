@@ -46,9 +46,20 @@ data class FilterChipUi(val packageName: String?, val label: String, val kind: A
 @Immutable
 data class DaySection(val epochDay: Long, val label: String, val totalText: String, val items: List<TxnUi>)
 
-/** One bar in a spending chart. detail is what the tooltip line says when the bar is tapped. */
+/**
+ * One bar in a spending chart. detail is what the tooltip line says when the bar is tapped.
+ * segments is this bar's spending per category, in the same order as SpendCharts.stackKeys, so the
+ * chart can stack them or show one category on its own.
+ */
 @Immutable
-data class ChartBar(val label: String, val sen: Long, val detail: String, val isCurrent: Boolean)
+data class ChartBar(
+    val label: String,
+    val sen: Long,
+    val detail: String,
+    val isCurrent: Boolean,
+    val dateLabel: String = label,
+    val segments: List<Long> = emptyList(),
+)
 
 /** One row of "Where it went": a category key and its share of the month's spending. */
 @Immutable
@@ -65,8 +76,26 @@ data class SpendCharts(
     val months: List<ChartBar> = emptyList(),
     val monthAverageText: String = "",
     val categories: List<CategoryShare> = emptyList(),
+    /**
+     * Category keys the bars are split by, biggest first (stacked from the baseline up). At most
+     * five plus Other, so colours stay tellable apart; smaller categories fold into Other.
+     */
+    val stackKeys: List<String> = emptyList(),
 ) {
     val hasSpending: Boolean get() = months.any { it.sen > 0 }
+}
+
+/**
+ * The categories chart bars are split into: the top five by spending, then Other for everything
+ * else. Other always comes last (top of the stack), so named categories sit nearest the baseline
+ * where they are easiest to compare. Pure, so it is unit tested.
+ */
+internal fun chartStackKeys(totals: Map<String, Long>): List<String> {
+    val other = Category.OTHER.name
+    val named = totals.entries.filter { it.key != other && it.value > 0 }.sortedByDescending { it.value }
+    val top = named.take(TOP_CATEGORIES).map { it.key }
+    val needsOther = (totals[other] ?: 0L) > 0 || named.size > TOP_CATEGORIES
+    return if (needsOther) top + other else top
 }
 
 @Immutable
@@ -179,12 +208,23 @@ class ActivityViewModel(
         val byDay = LongArray(MonthPeriods.length(ym, startDay))
         val byMonth = HashMap<YearMonth, Long>()
         val byCategory = HashMap<String, Long>()
+        // Stack order is decided over the whole six months, so a category keeps its place (and
+        // colour) when switching between Days and Months.
+        val stackKeys = stackKeysOf(spend)
+        val slot = HashMap<String, Int>().apply { stackKeys.forEachIndexed { i, k -> put(k, i) } }
+        val otherSlot = stackKeys.indexOf(Category.OTHER.name)
+        val dayStacks = Array(MonthPeriods.length(ym, startDay)) { LongArray(stackKeys.size) }
+        val monthStacks = HashMap<YearMonth, LongArray>()
         for (r in spend) {
             val date = Dates.toDate(r.timestamp)
             val rowMonth = MonthPeriods.periodOf(date, startDay)
             byMonth[rowMonth] = (byMonth[rowMonth] ?: 0L) + r.amountSen
+            val s = slot[r.category] ?: otherSlot
+            if (s >= 0) monthStacks.getOrPut(rowMonth) { LongArray(stackKeys.size) }[s] += r.amountSen
             if (rowMonth == ym) {
-                byDay[(date.toEpochDay() - start.toEpochDay()).toInt()] += r.amountSen
+                val dayIndex = (date.toEpochDay() - start.toEpochDay()).toInt()
+                byDay[dayIndex] += r.amountSen
+                if (s >= 0) dayStacks[dayIndex][s] += r.amountSen
                 byCategory[r.category] = (byCategory[r.category] ?: 0L) + r.amountSen
             }
         }
@@ -195,6 +235,8 @@ class ActivityViewModel(
                 sen = sen,
                 detail = "${date.format(DAY_DETAIL)}: ${Money.format(sen)}",
                 isCurrent = date == today,
+                dateLabel = date.format(DAY_DETAIL),
+                segments = dayStacks[i].toList(),
             )
         }
         // Average over days that have happened, so a young month is not diluted by empty future days.
@@ -209,24 +251,23 @@ class ActivityViewModel(
         val months = (TREND_MONTHS - 1 downTo 0).map { back ->
             val m = ym.minusMonths(back.toLong())
             val sen = byMonth[m] ?: 0L
+            val name = if (startDay == 1) m.format(MONTH_DETAIL) else MonthPeriods.rangeText(m, startDay, today)
             ChartBar(
                 label = m.format(MONTH_SHORT),
                 sen = sen,
-                detail = "${if (startDay == 1) m.format(MONTH_DETAIL) else MonthPeriods.rangeText(m, startDay, today)}: ${Money.format(sen)}",
+                detail = "$name: ${Money.format(sen)}",
                 isCurrent = m == ym,
+                dateLabel = name,
+                segments = (monthStacks[m] ?: LongArray(stackKeys.size)).toList(),
             )
         }
 
-        val sortedCategories = byCategory.entries.sortedByDescending { it.value }
-        val top = sortedCategories.take(TOP_CATEGORIES).map { it.key to it.value }
-        val rest = sortedCategories.drop(TOP_CATEGORIES).sumOf { it.value }
-        // Anything past the top five folds into Other, so the list never grows past six rows.
-        val merged = if (rest > 0) {
-            val other = Category.OTHER.name
-            val otherSen = (top.firstOrNull { it.first == other }?.second ?: 0L) + rest
-            top.filterNot { it.first == other } + (other to otherSen)
-        } else {
-            top
+        // Same rule as the chart's stack (top five named, then Other), so both cards list the same names.
+        val monthKeys = chartStackKeys(byCategory)
+        val kept = monthKeys.toSet()
+        val other = Category.OTHER.name
+        val merged = monthKeys.map { key ->
+            key to if (key == other) byCategory.entries.filter { it.key !in kept || it.key == other }.sumOf { it.value } else byCategory.getValue(key)
         }
         val biggest = merged.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
         val categories = merged.sortedByDescending { it.second }.map { (key, sen) ->
@@ -245,7 +286,14 @@ class ActivityViewModel(
             months = months,
             monthAverageText = "${Money.format(months.sumOf { it.sen } / TREND_MONTHS)} a month on average",
             categories = categories,
+            stackKeys = stackKeys,
         )
+    }
+
+    private fun stackKeysOf(spend: List<TransactionEntity>): List<String> {
+        val totals = HashMap<String, Long>()
+        for (r in spend) totals[r.category] = (totals[r.category] ?: 0L) + r.amountSen
+        return chartStackKeys(totals)
     }
 
     /** Swipe delete. Hands the removed row back so the screen can offer Undo. */
