@@ -31,9 +31,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -132,16 +135,21 @@ fun RecapStoryScreen(onClose: () -> Unit) {
         keys = newKeys
     }
     var paused by remember { mutableStateOf(false) }
-    var shownIndex by remember { mutableIntStateOf(-1) }
+    var shownKey by remember { mutableStateOf<String?>(null) }
     val progress = remember { Animatable(0f) }
+    val currentKey = slides[index.coerceIn(0, slides.lastIndex)].key
+    // The Gemini slide waits for its answer: its timer only starts once the text is there.
+    val waiting = currentKey == "ai" && aiState.value is AiNoteState.Loading
 
-    // One effect drives the timer: restart on a new slide, stop while held, resume where it left off.
-    LaunchedEffect(index, paused) {
-        if (shownIndex != index) {
+    // One effect drives the timer: restart on a new slide, stop while held or waiting, resume where
+    // it left off. Keyed on the slide's key too, so a deck change (the Gemini slide dropping out)
+    // restarts the timer for whatever slide is now showing instead of finishing the old one.
+    LaunchedEffect(index, currentKey, paused, waiting) {
+        if (shownKey != currentKey) {
             progress.snapTo(0f)
-            shownIndex = index
+            shownKey = currentKey
         }
-        if (paused) return@LaunchedEffect
+        if (paused || waiting) return@LaunchedEffect
         val remaining = ((1f - progress.value) * slides[index.coerceIn(0, slides.lastIndex)].ms).toInt().coerceAtLeast(1)
         progress.animateTo(1f, tween(remaining, easing = LinearEasing))
         if (index < slides.lastIndex) index += 1
@@ -362,37 +370,40 @@ private fun AppsSlide(d: RecapData, fg: Color) {
  */
 @Composable
 private fun AiSlide(d: RecapData, state: AiNoteState, fg: Color) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Kicker("Gemini's take", fg)
-        }
-        Spacer(Modifier.height(8.dp))
-        when (state) {
-            is AiNoteState.Ready -> {
-                PopIn { Big(state.note.headline, fg, 40.sp, maxLines = 3) }
-                Spacer(Modifier.height(18.dp))
-                Body(state.note.body, fg)
-                if (state.note.tip.isNotEmpty()) {
-                    Spacer(Modifier.height(22.dp))
-                    Text(
-                        state.note.tip,
-                        color = fg,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(fg.copy(alpha = 0.12f)).padding(14.dp),
-                    )
-                }
+    // Centred like the other slides, but scrolls when large text or a small screen would clip the tip.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight), verticalArrangement = Arrangement.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Kicker("Gemini's take", fg)
             }
-            else -> {
-                val t = rememberInfiniteTransition(label = "ai")
-                val pulse by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
-                Big("Reading your ${if (d.isYear) "year" else "month"}...", fg, 36.sp)
-                Spacer(Modifier.height(20.dp))
-                listOf(1f, 0.85f, 0.6f).forEach { w ->
-                    Box(Modifier.fillMaxWidth(w).padding(vertical = 5.dp).height(14.dp).clip(CircleShape).background(fg.copy(alpha = pulse)))
+            Spacer(Modifier.height(8.dp))
+            when (state) {
+                is AiNoteState.Ready -> {
+                    PopIn { Big(state.note.headline, fg, 40.sp, maxLines = 3) }
+                    Spacer(Modifier.height(18.dp))
+                    Body(state.note.body, fg)
+                    if (state.note.tip.isNotEmpty()) {
+                        Spacer(Modifier.height(22.dp))
+                        Text(
+                            state.note.tip,
+                            color = fg,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(fg.copy(alpha = 0.12f)).padding(14.dp),
+                        )
+                    }
+                }
+                else -> {
+                    val t = rememberInfiniteTransition(label = "ai")
+                    val pulse by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
+                    Big("Reading your ${if (d.isYear) "year" else "month"}...", fg, 36.sp)
+                    Spacer(Modifier.height(20.dp))
+                    listOf(1f, 0.85f, 0.6f).forEach { w ->
+                        Box(Modifier.fillMaxWidth(w).padding(vertical = 5.dp).height(14.dp).clip(CircleShape).background(fg.copy(alpha = pulse)))
+                    }
                 }
             }
         }

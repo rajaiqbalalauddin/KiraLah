@@ -17,7 +17,7 @@ import java.net.URL
  * only and its failures must never block the recap: every problem ends in null and the slide is
  * skipped, so the story plays exactly as it did before this feature.
  *
- * Answers are cached per period and per facts fingerprint in their own small prefs file. Replaying a
+ * Answers are cached per period, together with the exact facts they were written from in their own small prefs file. Replaying a
  * recap costs no call; editing a transaction in that month changes the facts and earns a fresh one.
  * Uses the same models and key as receipt reading, so there is still only one key in local.properties.
  */
@@ -31,7 +31,8 @@ class GeminiRecapWriter(context: Context, private val apiKey: String) {
     fun cached(period: String, facts: String): RecapAiNote? {
         val saved = cache.getString(cacheKey(period), null) ?: return null
         val json = runCatching { JSONObject(saved) }.getOrNull() ?: return null
-        if (json.optInt("hash") != facts.hashCode()) return null
+        // The full facts text is stored and compared, so a changed month can never reuse an old note.
+        if (json.optString("facts") != facts) return null
         return RecapAiPrompt.parse(json.optString("note"))
     }
 
@@ -55,7 +56,7 @@ class GeminiRecapWriter(context: Context, private val apiKey: String) {
             }
             val note = RecapAiPrompt.parse(text) ?: continue
             // Only one recap per period is kept, so the file never grows past a few KB a year.
-            cache.edit().putString(cacheKey(period), JSONObject().put("hash", facts.hashCode()).put("note", text).toString()).apply()
+            cache.edit().putString(cacheKey(period), JSONObject().put("facts", facts).put("note", text).toString()).apply()
             return@withContext note
         }
         null

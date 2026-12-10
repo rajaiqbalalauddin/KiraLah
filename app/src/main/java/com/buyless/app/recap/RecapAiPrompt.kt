@@ -27,7 +27,7 @@ object RecapAiPrompt {
         appendLine("Spent: ${Money.format(d.spentSen)} across ${d.payments} payments")
         appendLine("Money in: ${Money.format(d.inSen)}")
         appendLine("Daily average spend: ${Money.format(d.dailyAverageSen)}")
-        if (!d.isYear) appendLine("No-spend days: ${d.noSpendDays}")
+        appendLine("No-spend days: ${d.noSpendDays}")
         d.changePercent?.let { appendLine("Change in spending vs previous ${if (d.isYear) "year" else "month"}: ${if (it > 0) "+" else ""}$it%") }
         if (d.categories.isNotEmpty()) {
             appendLine("Spending by category:")
