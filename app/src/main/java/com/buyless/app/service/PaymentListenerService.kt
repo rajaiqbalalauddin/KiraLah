@@ -137,6 +137,9 @@ class PaymentListenerService : NotificationListenerService() {
             )
         }
         if (result !is NotificationParser.Result.Parsed) return
+        // "Always ignore" from Quick check. Checked last, after parsing and sample collection, so
+        // everything above (samples, templates, learning) behaves exactly as before.
+        if (container.ignoredAlerts.matches(s.packageName, s.text)) return
 
         // Same notification key + same text within the same minute = the same alert re-posted.
         val dedupKey = "${s.packageName}|${s.key}|${s.text.hashCode()}|${s.postedAt / 60_000}"

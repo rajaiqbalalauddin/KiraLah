@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.buyless.app.container
 import com.buyless.app.data.model.LEARNING_THRESHOLD
 import com.buyless.app.ui.components.IconDot
 import com.buyless.app.ui.components.appViewModel
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
 
 /** Health check for tracking (are both permissions still on?) plus the privacy and learning notes. */
 @Composable
@@ -74,6 +76,8 @@ fun SettingsScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshPermissions() }
     val watchedCount = state.apps.count { it.checked }
     val listState = rememberLazyListState()
+    val ignoredRepo = LocalContext.current.container.ignoredAlerts
+    val ignoredAlerts by ignoredRepo.alerts.collectAsStateWithLifecycle()
 
     // Tapping Settings while on Settings: back to the top.
     LaunchedEffect(reselect) { reselect.collect { listState.animateScrollToItem(0) } }
@@ -154,6 +158,11 @@ fun SettingsScreen(
                 "Make your own, pick an icon and colour",
                 onOpenCategories,
             )
+        }
+
+        // Only shown once something has been ignored, so Settings stays short for everyone else.
+        if (ignoredAlerts.isNotEmpty()) {
+            item { IgnoredAlertsCard(ignoredAlerts, onStopIgnoring = ignoredRepo::remove) }
         }
 
         item {

@@ -89,10 +89,11 @@ import java.time.ZoneOffset
 /** Quick check, manual add and edit, all on one form. */
 @Composable
 fun EditorScreen(onClose: () -> Unit) {
-    val vm = appViewModel { c, handle -> EditorViewModel(c.transactions, c.apps, handle) }
+    val vm = appViewModel { c, handle -> EditorViewModel(c.transactions, c.apps, c.ignoredAlerts, handle) }
     val sources by vm.sources.collectAsStateWithLifecycle()
     val openCount by vm.openCount.collectAsStateWithLifecycle()
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var askIgnore by rememberSaveable { mutableStateOf(false) }
     var pickDate by rememberSaveable { mutableStateOf(false) }
     val catalog = LocalCategoryCatalog.current
     // Category being created (NEW_CATEGORY) or edited from a long press. null = sheet closed.
@@ -309,7 +310,7 @@ fun EditorScreen(onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (vm.mode == EditorMode.REVIEW) {
                 OutlinedButton(
-                    onClick = vm::ignore,
+                    onClick = { askIgnore = true },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f).height(54.dp),
                 ) { Text("Ignore", color = BColors.Ink) }
@@ -325,6 +326,32 @@ fun EditorScreen(onClose: () -> Unit) {
                 Text("Save", style = MaterialTheme.typography.labelLarge)
             }
         }
+    }
+
+    // Ignore asks once whether this is a one-off or an alert that should never come back.
+    if (askIgnore) {
+        AlertDialog(
+            onDismissRequest = { askIgnore = false },
+            title = { Text("Ignore this alert?") },
+            text = {
+                Text(
+                    "Always ignore skips future alerts from ${vm.raw?.label ?: "this app"} with the same wording, " +
+                        "even when the amount or date is different. You can undo it in Settings > Ignored alerts.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askIgnore = false
+                    vm.ignoreAlways()
+                }) { Text("Always ignore", color = BColors.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askIgnore = false
+                    vm.ignore()
+                }) { Text("Just this once", color = BColors.Ink) }
+            },
+        )
     }
 
     if (confirmDelete) {
