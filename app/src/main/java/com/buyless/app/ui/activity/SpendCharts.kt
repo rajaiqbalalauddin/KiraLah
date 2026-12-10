@@ -66,6 +66,8 @@ fun SpendTrendCard(charts: SpendCharts, modifier: Modifier = Modifier) {
     // null = All (stacked). Dropped if that category no longer has spending in the window.
     var focusKey by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = charts.stackKeys.indexOf(focusKey).takeIf { it >= 0 }
+    // A category that drops out of the chart clears the filter, so it never silently comes back later.
+    LaunchedEffect(charts.stackKeys) { if (focusKey != null && focusKey !in charts.stackKeys) focusKey = null }
     val bars = if (byMonth) charts.months else charts.days
     // Tapped bar, reset when the view or the data changes so it never points at the wrong bar.
     var picked by remember(bars) { mutableStateOf<Int?>(null) }
@@ -87,7 +89,7 @@ fun SpendTrendCard(charts: SpendCharts, modifier: Modifier = Modifier) {
             Text("Spending", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             ViewToggle(byMonth, onChange = { byMonth = it })
         }
-        if (charts.stackKeys.size > 1) {
+        if (charts.stackKeys.isNotEmpty()) {
             CategoryFilter(
                 labels = styles.map { it.label },
                 colors = colors,
@@ -222,7 +224,8 @@ private fun BarChart(bars: List<ChartBar>, colors: List<Color>, focus: Int?, pic
     val gridColor = BColors.Border
     val baseColor = BColors.Border
     val peak = bars.withIndex().maxByOrNull { valueOf(it.value) }?.takeIf { valueOf(it.value) > 0 }
-    val summary = peak?.let { "Spending chart, ${bars.size} bars. Highest: ${it.value.detail}" } ?: "Spending chart, no spending yet"
+    // Read out the shown value (the focused category's, when one is picked), not the bar's total.
+    val summary = peak?.let { "Spending chart, ${bars.size} bars. Highest: ${it.value.dateLabel}, ${Money.format(valueOf(it.value))}" } ?: "Spending chart, no spending yet"
 
     Column(modifier.semantics { contentDescription = summary }) {
         Box(Modifier.fillMaxWidth().weight(1f)) {

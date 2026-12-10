@@ -262,16 +262,12 @@ class ActivityViewModel(
             )
         }
 
-        val sortedCategories = byCategory.entries.sortedByDescending { it.value }
-        val top = sortedCategories.take(TOP_CATEGORIES).map { it.key to it.value }
-        val rest = sortedCategories.drop(TOP_CATEGORIES).sumOf { it.value }
-        // Anything past the top five folds into Other, so the list never grows past six rows.
-        val merged = if (rest > 0) {
-            val other = Category.OTHER.name
-            val otherSen = (top.firstOrNull { it.first == other }?.second ?: 0L) + rest
-            top.filterNot { it.first == other } + (other to otherSen)
-        } else {
-            top
+        // Same rule as the chart's stack (top five named, then Other), so both cards list the same names.
+        val monthKeys = chartStackKeys(byCategory)
+        val kept = monthKeys.toSet()
+        val other = Category.OTHER.name
+        val merged = monthKeys.map { key ->
+            key to if (key == other) byCategory.entries.filter { it.key !in kept || it.key == other }.sumOf { it.value } else byCategory.getValue(key)
         }
         val biggest = merged.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
         val categories = merged.sortedByDescending { it.second }.map { (key, sen) ->
