@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -52,15 +56,23 @@ import com.buyless.app.util.Money
 
 /**
  * The spending card on Activity: a bar per day of the month, or a bar per month for the last six,
- * switched with a two-way toggle. Tap a bar to read its exact amount on the line above the chart.
- * One series, so no legend: the title and the toggle say what the bars are.
+ * switched with a two-way toggle. Each bar is split into its categories, stacked in their own
+ * colours. The chips under the title are both the legend and a filter: pick one category to see
+ * only its bars. Tap a bar to read its total and breakdown on the lines above the chart.
  */
 @Composable
 fun SpendTrendCard(charts: SpendCharts, modifier: Modifier = Modifier) {
     var byMonth by rememberSaveable { mutableStateOf(false) }
+    // null = All (stacked). Dropped if that category no longer has spending in the window.
+    var focusKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val focus = charts.stackKeys.indexOf(focusKey).takeIf { it >= 0 }
     val bars = if (byMonth) charts.months else charts.days
     // Tapped bar, reset when the view or the data changes so it never points at the wrong bar.
     var picked by remember(bars) { mutableStateOf<Int?>(null) }
+    val catalog = LocalCategoryCatalog.current
+    // Resolved during composition so colours follow night mode. Text never uses these (see legend).
+    val styles = charts.stackKeys.map { catalog.style(it) }
+    val colors = styles.map { it.fg }
 
     Column(
         modifier
@@ -75,21 +87,96 @@ fun SpendTrendCard(charts: SpendCharts, modifier: Modifier = Modifier) {
             Text("Spending", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             ViewToggle(byMonth, onChange = { byMonth = it })
         }
-        // Tooltip line: the tapped bar's exact figure, otherwise the average as a reference point.
+        if (charts.stackKeys.size > 1) {
+            CategoryFilter(
+                labels = styles.map { it.label },
+                colors = colors,
+                focus = focus,
+                onPick = { i -> focusKey = i?.let { charts.stackKeys[it] }; picked = null },
+            )
+        }
+        // Tooltip lines: the tapped bar's figure (and breakdown on All), otherwise a reference figure.
+        val bar = picked?.let { bars.getOrNull(it) }
+        val headline = when {
+            bar != null && focus != null -> "${bar.dateLabel}: ${styles[focus].label} ${Money.format(bar.segments.getOrElse(focus) { 0L })}"
+            bar != null -> bar.detail
+            focus != null -> "${styles[focus].label}: ${Money.format(bars.sumOf { it.segments.getOrElse(focus) { 0L } })} ${if (byMonth) "over six months" else "this month"}"
+            else -> if (byMonth) charts.monthAverageText else charts.dayAverageText
+        }
         Text(
-            picked?.let { bars.getOrNull(it)?.detail } ?: if (byMonth) charts.monthAverageText else charts.dayAverageText,
+            headline,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (picked != null) BColors.Ink else BColors.Muted,
-            fontWeight = if (picked != null) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (bar != null) BColors.Ink else BColors.Muted,
+            fontWeight = if (bar != null) FontWeight.SemiBold else FontWeight.Normal,
         )
+        if (bar != null && focus == null && bar.sen > 0) {
+            Breakdown(bar, styles.map { it.label }, colors)
+        }
         BarChart(
             bars = bars,
+            colors = colors,
+            focus = focus,
             picked = picked,
             onPick = { picked = if (picked == it) null else it },
             // Days: label every 7th day so 31 labels never collide. Months: label all six.
             labelEvery = if (byMonth) 1 else 7,
             modifier = Modifier.fillMaxWidth().height(150.dp),
         )
+    }
+}
+
+/**
+ * All + one chip per category, each with its colour dot. Doubles as the chart's legend, so a
+ * colour is always named next to it and identity never rests on colour alone.
+ */
+@Composable
+private fun CategoryFilter(labels: List<String>, colors: List<Color>, focus: Int?, onPick: (Int?) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FilterChip("All", dots = colors, chosen = focus == null, onClick = { onPick(null) })
+        labels.forEachIndexed { i, label ->
+            FilterChip(label, dots = listOf(colors[i]), chosen = focus == i, onClick = { onPick(if (focus == i) null else i) })
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, dots: List<Color>, chosen: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (chosen) BColors.Lavender else Color.Transparent)
+            .border(1.dp, if (chosen) BColors.Violet else BColors.Border, RoundedCornerShape(12.dp))
+            .selectable(selected = chosen, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // All shows a tiny strip of every colour; a category shows its own dot.
+        Row(horizontalArrangement = Arrangement.spacedBy((-3).dp)) {
+            dots.take(6).forEach { Box(Modifier.size(9.dp).clip(CircleShape).background(it).border(1.dp, BColors.Surface, CircleShape)) }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (chosen) BColors.Ink else BColors.Muted, maxLines = 1)
+    }
+}
+
+/** The tapped bar's categories, biggest first, as dot + name + amount. Text stays in text colours. */
+@Composable
+private fun Breakdown(bar: ChartBar, labels: List<String>, colors: List<Color>) {
+    val parts = bar.segments.withIndex().filter { it.value > 0 }.sortedByDescending { it.value }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        parts.forEach { (i, sen) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i]))
+                Spacer(Modifier.width(4.dp))
+                Text("${labels[i]} ${Money.format(sen)}", style = MaterialTheme.typography.labelMedium, color = BColors.Ink, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -114,24 +201,27 @@ private fun ViewToggle(byMonth: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 /**
- * Plain Canvas bar chart. Bars have 4dp rounded tops and square bottoms on the baseline, with a
- * gap between bars so neighbours never merge. One recessive dashed line marks the largest value,
- * labelled at the left. The tapped bar turns to ink and the current day or month is labelled in
- * bold, so neither relies on colour alone. Bars grow in once when the data changes.
+ * Plain Canvas bar chart. On All, each bar is its categories stacked from the baseline up, in the
+ * order of [colors], with a 2dp surface-coloured gap between segments so neighbours never merge.
+ * With a [focus] category, bars show only that category, scaled to its own peak. Only the top
+ * segment gets the 4dp rounded corners. A tapped bar stays full colour while the rest fade, and the
+ * current day or month is labelled in bold, so neither relies on colour alone. Bars grow in once.
+ * Bars without category data (or with an empty stack list) fall back to one violet bar.
  */
 @Composable
-private fun BarChart(bars: List<ChartBar>, picked: Int?, onPick: (Int) -> Unit, labelEvery: Int, modifier: Modifier) {
-    val max = bars.maxOfOrNull { it.sen }?.coerceAtLeast(1) ?: 1
+private fun BarChart(bars: List<ChartBar>, colors: List<Color>, focus: Int?, picked: Int?, onPick: (Int) -> Unit, labelEvery: Int, modifier: Modifier) {
+    fun valueOf(bar: ChartBar): Long = if (focus != null) bar.segments.getOrElse(focus) { 0L } else bar.sen
+    val max = bars.maxOfOrNull { valueOf(it) }?.coerceAtLeast(1) ?: 1
     val grow = remember { Animatable(0f) }
-    LaunchedEffect(bars) {
+    LaunchedEffect(bars, focus) {
         grow.snapTo(0f)
         grow.animateTo(1f, tween(450))
     }
-    val barColor = BColors.Violet
-    val pickedColor = BColors.Ink
+    val fallback = BColors.Violet
+    val gapColor = BColors.Surface
     val gridColor = BColors.Border
     val baseColor = BColors.Border
-    val peak = bars.withIndex().maxByOrNull { it.value.sen }?.takeIf { it.value.sen > 0 }
+    val peak = bars.withIndex().maxByOrNull { valueOf(it.value) }?.takeIf { valueOf(it.value) > 0 }
     val summary = peak?.let { "Spending chart, ${bars.size} bars. Highest: ${it.value.detail}" } ?: "Spending chart, no spending yet"
 
     Column(modifier.semantics { contentDescription = summary }) {
@@ -153,6 +243,7 @@ private fun BarChart(bars: List<ChartBar>, picked: Int?, onPick: (Int) -> Unit, 
                 val gap = 2.dp.toPx().coerceAtLeast(slot * 0.25f)
                 val barWidth = (slot - gap).coerceAtLeast(1f)
                 val radius = minOf(4.dp.toPx(), barWidth / 2)
+                val seam = 2.dp.toPx()
                 val top = 18.dp.toPx() // room for the peak label above the gridline
                 val chartHeight = size.height - top
 
@@ -160,19 +251,39 @@ private fun BarChart(bars: List<ChartBar>, picked: Int?, onPick: (Int) -> Unit, 
                 drawLine(gridColor, Offset(0f, top), Offset(size.width, top), strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
 
                 bars.forEachIndexed { i, bar ->
-                    if (bar.sen <= 0) return@forEachIndexed
-                    val h = (bar.sen.toFloat() / max * chartHeight * grow.value).coerceAtLeast(2.dp.toPx())
+                    val value = valueOf(bar)
+                    if (value <= 0) return@forEachIndexed
+                    val alpha = if (picked == null || picked == i) 1f else 0.35f
+                    val h = (value.toFloat() / max * chartHeight * grow.value).coerceAtLeast(2.dp.toPx())
                     val left = i * slot + gap / 2
-                    val path = Path().apply {
-                        addRoundRect(
-                            RoundRect(
-                                left = left, top = size.height - h, right = left + barWidth, bottom = size.height,
-                                topLeftCornerRadius = CornerRadius(radius), topRightCornerRadius = CornerRadius(radius),
-                                bottomLeftCornerRadius = CornerRadius.Zero, bottomRightCornerRadius = CornerRadius.Zero,
-                            ),
-                        )
+                    // Segments to draw, bottom first, as (colour, height in px).
+                    val parts: List<Pair<Color, Float>> = when {
+                        focus != null -> listOf(colors.getOrElse(focus) { fallback } to h)
+                        bar.segments.size == colors.size && colors.isNotEmpty() ->
+                            bar.segments.withIndex().filter { it.value > 0 }.map { (k, sen) -> colors[k] to sen.toFloat() / value * h }
+                        else -> listOf(fallback to h)
                     }
-                    drawPath(path, if (i == picked) pickedColor else barColor)
+                    var bottom = size.height
+                    val seams = ArrayList<Float>(parts.size)
+                    parts.forEachIndexed { k, (color, segH) ->
+                        val isTop = k == parts.lastIndex
+                        val segTop = bottom - segH
+                        val r = if (isTop) CornerRadius(minOf(radius, segH)) else CornerRadius.Zero
+                        val path = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    left = left, top = segTop, right = left + barWidth, bottom = bottom,
+                                    topLeftCornerRadius = r, topRightCornerRadius = r,
+                                    bottomLeftCornerRadius = CornerRadius.Zero, bottomRightCornerRadius = CornerRadius.Zero,
+                                ),
+                            )
+                        }
+                        drawPath(path, color.copy(alpha = color.alpha * alpha))
+                        if (!isTop) seams += segTop
+                        bottom = segTop
+                    }
+                    // Surface-coloured seams between segments, drawn last so no segment paints over them.
+                    seams.forEach { y -> drawRect(gapColor, Offset(left, y - seam / 2), Size(barWidth, seam)) }
                 }
                 // Baseline.
                 drawRect(baseColor, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
@@ -211,8 +322,8 @@ private fun BarChart(bars: List<ChartBar>, picked: Int?, onPick: (Int) -> Unit, 
 }
 
 /**
- * "Where it went": the month's top categories as bars on a shared scale. The badge carries the
- * category's identity; the bar is one colour, because its length is the only thing it encodes.
+ * "Where it went": the month's top categories as bars on a shared scale. Each bar wears its
+ * category's colour, the same one the Spending chart stacks with, so the two cards read together.
  */
 @Composable
 fun CategoryBreakdownCard(shares: List<CategoryShare>, modifier: Modifier = Modifier) {
@@ -238,7 +349,7 @@ fun CategoryBreakdownCard(shares: List<CategoryShare>, modifier: Modifier = Modi
                         Text("${share.amountText} · ${share.percent}%", style = MaterialTheme.typography.titleSmall, color = BColors.Muted)
                     }
                     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(BColors.Lavender)) {
-                        Box(Modifier.fillMaxWidth(share.fraction.coerceIn(0.02f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(BColors.Violet))
+                        Box(Modifier.fillMaxWidth(share.fraction.coerceIn(0.02f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(style.fg))
                     }
                 }
             }
