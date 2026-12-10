@@ -6,6 +6,7 @@ import com.buyless.app.data.db.BuylessDatabase
 import com.buyless.app.data.repo.AppsRepository
 import com.buyless.app.data.repo.CategoryRepository
 import com.buyless.app.data.repo.FriendsRepository
+import com.buyless.app.data.repo.IgnoredAlertsRepository
 import com.buyless.app.data.repo.LimitRepository
 import com.buyless.app.data.repo.QrRepository
 import com.buyless.app.data.repo.SampleRepository
@@ -44,6 +45,8 @@ class AppContainer(val application: Application) {
     val limitAlerts: LimitAlerts by lazy { LimitAlerts(limits, database.customCategoryDao(), limitNotifier) }
     val apps: AppsRepository by lazy { AppsRepository(appContext, database.watchedAppDao()) }
     val prefs: AppPrefs by lazy { AppPrefs(appContext) }
+    /** Alerts the user chose to always ignore. Read by the notification listener on every money alert. */
+    val ignoredAlerts: IgnoredAlertsRepository by lazy { IgnoredAlertsRepository(appContext) }
     val categories: CategoryRepository by lazy { CategoryRepository(database) }
     val samples: SampleRepository by lazy { SampleRepository(database.rawNotificationDao()) }
     val splitHistory: SplitHistoryRepository by lazy { SplitHistoryRepository(appContext, database.splitBillDao()) }

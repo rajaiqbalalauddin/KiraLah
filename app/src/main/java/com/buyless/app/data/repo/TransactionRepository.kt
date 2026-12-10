@@ -15,6 +15,7 @@ import com.buyless.app.data.model.PendingStatus
 import com.buyless.app.data.model.TransactionDraft
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 
 /**
  * Single entry point for reading and writing money records. Screens and the listener service never
@@ -133,6 +134,14 @@ class TransactionRepository(
 
     suspend fun ignorePending(pendingId: Long) {
         pendingDao.setStatus(pendingId, PendingStatus.IGNORED.name)
+    }
+
+    /**
+     * Marks every open Quick check item that [sameAlert] says looks like the one just ignored for
+     * good, so the queue does not keep showing copies that arrived before the choice was made.
+     */
+    suspend fun ignoreOpenPending(sameAlert: (PendingEntity) -> Boolean) {
+        pendingDao.observeOpen().first().filter(sameAlert).forEach { pendingDao.setStatus(it.id, PendingStatus.IGNORED.name) }
     }
 
     suspend fun addManual(draft: TransactionDraft) {

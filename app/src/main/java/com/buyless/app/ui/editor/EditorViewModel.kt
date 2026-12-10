@@ -16,6 +16,7 @@ import com.buyless.app.data.model.Direction
 import com.buyless.app.data.model.MANUAL_SOURCE
 import com.buyless.app.data.model.TransactionDraft
 import com.buyless.app.data.repo.AppsRepository
+import com.buyless.app.data.repo.IgnoredAlertsRepository
 import com.buyless.app.data.repo.TransactionRepository
 import com.buyless.app.ui.components.kindOf
 import com.buyless.app.util.Dates
@@ -55,6 +56,7 @@ data class RawNotification(val packageName: String, val label: String, val kind:
 class EditorViewModel(
     private val tx: TransactionRepository,
     apps: AppsRepository,
+    private val ignored: IgnoredAlertsRepository,
     handle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -322,6 +324,22 @@ class EditorViewModel(
         if (mode != EditorMode.REVIEW) return
         viewModelScope.launch {
             tx.ignorePending(currentPendingId)
+            reviewedCount++
+            advanceQueue()
+        }
+    }
+
+    /**
+     * Ignores this alert now and every later one shaped like it (same app, same words, any numbers).
+     * Open items in the queue that match are cleared too. Undo lives in Settings > Ignored alerts.
+     */
+    fun ignoreAlways() {
+        if (mode != EditorMode.REVIEW) return
+        val shown = raw ?: return ignore()
+        viewModelScope.launch {
+            ignored.add(shown.packageName, shown.label, shown.text)
+            tx.ignorePending(currentPendingId)
+            tx.ignoreOpenPending { ignored.matches(it.sourcePackage, it.text) }
             reviewedCount++
             advanceQueue()
         }
